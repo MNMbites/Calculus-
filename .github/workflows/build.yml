@@ -29,7 +29,12 @@ jobs:
           const rows=Array.from({length:6},(_,i)=>({datetime:new Date(Date.parse('2026-01-01T00:00:00Z')+i*900000).toISOString().slice(0,19).replace('T',' '),close:4700+i})).reverse();
           const result=ctx.completed(rows,15,now);
           assert.equal(result.length,5);assert.equal(result[4].close,4704);
-          console.log('Calculation and completed candle tests passed');
+          const up=[1,2,3,4,5], down=[5,4,3,2,1], mixed=[5,4,5,6,5];
+          assert.equal(ctx.directionSummary([up,up,up]).steady,true);
+          assert.equal(ctx.directionSummary([down,down,down]).dir,-1);
+          assert.equal(ctx.directionSummary([down,down,mixed]).steady,false);
+          assert.equal(ctx.directionSummary([up,down,up]).dir,0);
+          console.log('Calculation, completed candle and direction tests passed');
           JS
       - run: gradle assembleDebug
       - name: Verify APK
@@ -39,5 +44,5 @@ jobs:
           sha256sum app/build/outputs/apk/debug/app-debug.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: CalculusTrend-APK
+          name: CalculusTrend-V1.3-APK
           path: app/build/outputs/apk/debug/app-debug.apk
