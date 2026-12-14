@@ -13,6 +13,24 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
+      - name: Test calculator and candle extraction
+        run: |
+          node - <<'JS'
+          const fs=require('fs'),vm=require('vm'),assert=require('assert');
+          const html=fs.readFileSync('app/src/main/assets/index.html','utf8');
+          const script=html.split('<script>')[1].split('</script>')[0];
+          new vm.Script(script);
+          const ctx={};vm.createContext(ctx);
+          vm.runInContext(script.slice(script.indexOf('function metrics('),script.indexOf('function showLive(')),ctx);
+          const m=ctx.metrics([4700,4710,4728,4740,4745]);
+          assert.equal(m.V,5);assert.equal(m.A,-7);assert.equal(m.m,18);assert(Math.abs(m.turn-4746.785714)<0.00001);
+          assert.equal(ctx.metrics([4750,4732,4720,4713,4711]).trend,'Bear exhaustion');
+          const now=Date.parse('2026-01-01T01:20:00Z');
+          const rows=Array.from({length:6},(_,i)=>({datetime:new Date(Date.parse('2026-01-01T00:00:00Z')+i*900000).toISOString().slice(0,19).replace('T',' '),close:4700+i})).reverse();
+          const result=ctx.completed(rows,15,now);
+          assert.equal(result.length,5);assert.equal(result[4].close,4704);
+          console.log('Calculation and completed candle tests passed');
+          JS
       - run: gradle assembleDebug
       - name: Verify APK
         run: |
