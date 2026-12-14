@@ -34,7 +34,13 @@ jobs:
           assert.equal(ctx.directionSummary([down,down,down]).dir,-1);
           assert.equal(ctx.directionSummary([down,down,mixed]).steady,false);
           assert.equal(ctx.directionSummary([up,down,up]).dir,0);
-          console.log('Calculation, completed candle and direction tests passed');
+          const e=ctx.exhaustion([4750,4732,4720,4713,4711],15);
+          assert.equal(e.valid,true);assert(Math.abs(e.price-4710.6)<1e-8);assert.equal(e.minutes,6);
+          const b=ctx.exhaustion([4700,4710,4728,4740,4745],15);
+          assert(b.valid&&b.early<b.price&&b.early>4745);
+          assert.equal(ctx.exhaustion([4700,4703,4710,4722,4740],15).valid,false);
+          assert.equal(ctx.exhaustion([100,110,120,130,139],15).valid,false);
+          console.log('Calculation, candle, direction and exhaustion tests passed');
           JS
       - run: gradle assembleDebug
       - name: Verify APK
@@ -44,5 +50,5 @@ jobs:
           sha256sum app/build/outputs/apk/debug/app-debug.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: CalculusTrend-V1.3.1-APK
+          name: CalculusTrend-V1.4-APK
           path: app/build/outputs/apk/debug/app-debug.apk
