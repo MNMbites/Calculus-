@@ -46,7 +46,13 @@ jobs:
           assert.equal(ctx.tradeDecision(aligned,now).ready,true);
           aligned[1].rows[0].time-=3600000;
           assert.equal(ctx.tradeDecision(aligned,now).bias,'WAIT');
-          console.log('Calculation, candle, direction, exhaustion and decision tests passed');
+          assert.equal(ctx.lifeCycle([100,120,135,143,145]).stage,'Potential exhaustion');
+          assert.equal(ctx.lifeCycle([100,120,135,143,145]).persistent,true);
+          assert.equal(ctx.lifeCycle([100,120,135,143,139]).stage,'Potential reversal');
+          assert.equal(ctx.lifeCycle([100,101,103,106,110]).stage,'Expansion');
+          assert.equal(ctx.lifeCycle([150,130,115,107,105]).stage,'Potential exhaustion');
+          assert.equal(ctx.protection(aligned,false),'WAIT / verify candle data');
+          console.log('Calculation and life cycle tests passed');
           JS
       - run: gradle assembleDebug
       - name: Verify APK
@@ -56,5 +62,5 @@ jobs:
           sha256sum app/build/outputs/apk/debug/app-debug.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: CalculusTrend-V1.5-APK
+          name: CalculusTrend-V1.6-APK
           path: app/build/outputs/apk/debug/app-debug.apk
