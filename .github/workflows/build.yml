@@ -54,6 +54,22 @@ jobs:
           assert.equal(ctx.protection(aligned,false),'WAIT / verify candle data');
           console.log('Calculation and life cycle tests passed');
           JS
+      - name: Test backtest baseline
+        run: |
+          python -m py_compile server/backtest.py
+          python - <<'PY'
+          from server.backtest import signal,replay,STEPS
+          t=144000
+          data=[[dict(time=t-(5-i)*k,close=p,open=p,high=p,low=p) for i,p in enumerate([100,101,103,106,110])] for k in STEPS]
+          assert signal(data,t)==(1,True)
+          assert signal(data,t-1)==(0,False)
+          data[0].append(dict(time=t,open=110,high=112,low=109,close=112))
+          m,trades=replay(data,t,t+900,10000,1,.3,.1,0,0,10,16)
+          assert len(trades)==1 and abs(m['net_profit']-1.5)<1e-8
+          data[0][-1]['low']=90
+          m,trades=replay(data,t,t+900,10000,1,.3,.1,0,0,10,16)
+          assert trades[0]['reason']=='stop' and abs(m['net_profit']+10.1)<1e-8
+          PY
       - run: gradle assembleDebug
       - name: Verify APK
         run: |
