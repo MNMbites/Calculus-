@@ -27,9 +27,9 @@ def diagnostic(rows):
     t=-V/A if V*A<0 else None
     return dict(velocity=V,acceleration=A,stage=stage,momentum_lost=lost,turn_bars=t if t is not None and t<=4 else None,turn_price=p[-1]-V*V/(2*A) if t is not None and t<=4 else None)
 
-def replay(data,start,end,capital,qty,spread,slip,commission,swap,stop_distance,hold):
+def replay(data,start,end,capital,qty,spread,slip,commission,swap,stop_distance,hold,model='A',activation=3.0,giveback_fraction=.35):
     times=[[r['time']+k for r in rows] for rows,k in zip(data,STEPS)]
-    balance=capital; peak=capital; dd=0; trades=[]; pos=None; diag=[]; mfe=0; mae=0
+    balance=capital; peak=capital; dd=0; trades=[]; pos=None; diag=[]; mfe=0; mae=0; observed_peak=0
     def windows(t):
         return [rows[max(0,i-5):i] for rows,ts in zip(data,times) for i in [bisect.bisect_right(ts,t)]]
     def close(price,t,reason):
@@ -45,11 +45,31 @@ def replay(data,start,end,capital,qty,spread,slip,commission,swap,stop_distance,
         t=r['time']
         if not start<=t<end: continue
         d,ready=signal(windows(t),t)
+        protected=False
+        if pos and model!='A':
+            side,entry,opened,idx=pos
+            w=windows(t)[0]
+            fees=commission+swap*math.ceil(max(0,t-opened)/86400)
+            current=(r['open']-side*(spread/2+slip)-entry)*side*qty-fees
+            if w and w[-1]['time']>=opened and w[-1]['time']+900==t:
+                previous=(w[-1]['close']-side*(spread/2+slip)-entry)*side*qty-fees
+                observed_peak=max(observed_peak,previous)
+            observed_peak=max(observed_peak,current)
+            x=diagnostic(w)
+            valid=len(w)==5 and w[-1]['time']+900==t and all(b['time']-a['time']==900 for a,b in zip(w,w[1:]))
+            weak=valid and x['velocity']*side>0 and x['acceleration']*side<0 and x['momentum_lost']>=50
+            active=observed_peak>=activation
+            reason=None
+            if model=='B' and active and current<=0:reason='break-even warning'
+            if model in ('C','E') and active and current<=observed_peak*(1-giveback_fraction):reason='profit retention'
+            if model in ('D','E') and weak:reason='calculus deceleration'
+            if reason:
+                close(r['open'],t,reason);protected=True
         if pos and (d!=pos[0] or i-pos[3]>=hold):
             close(r['open'],t,'bias lost' if d!=pos[0] else 'time limit')
-        if not pos and ready and balance>0:
+        if not pos and ready and balance>0 and not protected:
             pos=(d,r['open']+d*(spread/2+slip),t,i)
-            diag=[diagnostic(w) for w in windows(t)]; mfe=0; mae=0
+            diag=[diagnostic(w) for w in windows(t)]; mfe=0; mae=0; observed_peak=0
         if pos:
             side,entry,opened,idx=pos
             # Bid/ask approximation: trigger on executable exit price.
@@ -82,7 +102,10 @@ def main():
     p.add_argument('--swap',type=float,default=0,help='USD estimated cost per started holding day')
     p.add_argument('--stop',type=float,default=10,help='USD/oz stop distance');p.add_argument('--hold',type=int,default=16)
     p.add_argument('--end',default='2026-12-17T03:37:05+00:00',help='Fixed UTC end for original baseline comparison')
-    p.add_argument('--out',default='backtest_diagnostics');a=p.parse_args()
+    p.add_argument('--activation',type=float,default=3.0)
+    p.add_argument('--giveback',type=float,default=.35)
+    p.add_argument('--out',default='backtest_adaptive');a=p.parse_args()
+    if not math.isfinite(a.activation) or a.activation<=0 or not 0<a.giveback<1:p.error('Invalid protection thresholds')
     if a.months<1 or a.hold<1 or any(not math.isfinite(x) or x<=0 for x in (a.capital,a.lot,a.stop)) or any(not math.isfinite(x) or x<0 for x in (a.spread,a.slippage,a.commission,a.swap)):p.error('Invalid configuration')
     import MetaTrader5 as mt5
     if not mt5.initialize():raise RuntimeError(mt5.last_error())
@@ -105,14 +128,23 @@ def main():
     finally:mt5.shutdown()
     lo=int(start.timestamp());hi=int(end.timestamp());bounds=[lo,lo+int((hi-lo)*.6),lo+int((hi-lo)*.8),hi]
     out=Path(a.out);out.mkdir(parents=True,exist_ok=True)
-    report={'configuration':vars(a),'contract_quantity':qty,'history_counts':[len(x) for x in data],'adaptive':'Not implemented; comparison deferred','limitations':['Experimental entry/exit rules; no tuning performed','Fixed spread and slippage; commission and swap user estimates default zero','OHLC midpoint approximation; no tick sequence, margin or liquidation model','Drawdown sampled at candle closes and exits','Excursions exclude unknown intrabar movement on stop candle; lower bounds on excursion magnitude','Exhaustion projections logged at trade entry/exit only; independent forecast scoring pending'],'segments':{}}
-    for name,l,h in zip(('development','validation','final_test'),bounds,bounds[1:]):
-        # Only bars fully inside segment; no future close across split.
-        subset=[ [r for r in rows if r['time']+k<=h] for rows,k in zip(data,STEPS)]
-        metrics,trades=replay(subset,l,h,a.capital,qty,a.spread,a.slippage,a.commission,a.swap,a.stop,a.hold)
-        report['segments'][name]={'start_utc':datetime.fromtimestamp(l,timezone.utc).isoformat(),'end_utc':datetime.fromtimestamp(h,timezone.utc).isoformat(),**metrics}
-        with (out/(name+'_trades.csv')).open('w',newline='') as f:
-            w=csv.DictWriter(f,fieldnames=['entry_time','exit_time','side','entry','exit','pnl','fees','reason','mfe','mae','giveback','entry_diagnostics','exit_diagnostics']);w.writeheader();w.writerows(trades)
+    report={'configuration':vars(a),'contract_quantity':qty,'history_counts':[len(x) for x in data],'adaptive':'Experimental bar-open exit models A-E; no guaranteed break-even','limitations':['Experimental entry/exit rules; no tuning performed','Fixed spread and slippage; commission and swap user estimates default zero','OHLC midpoint approximation; no tick sequence, margin or liquidation model','Drawdown sampled at candle closes and exits','Excursions exclude unknown intrabar movement on stop candle; lower bounds on excursion magnitude','Exhaustion projections logged at trade entry/exit only; independent forecast scoring pending'],'segments':{},'models':{},'research_note':'All original periods previously inspected; fresh unseen data required. Thresholds fixed for exploratory comparison.'}
+    for model in ('A','B','C','D','E'):
+        report['models'][model]={}
+        for name,l,h in zip(('development','validation','final_test'),bounds,bounds[1:]):
+            subset=[[r for r in rows if r['time']+k<=h] for rows,k in zip(data,STEPS)]
+            metrics,trades=replay(subset,l,h,a.capital,qty,a.spread,a.slippage,a.commission,a.swap,a.stop,a.hold,model,a.activation,a.giveback)
+            metrics['protective_exits']=sum(x['reason'] in ('break-even warning','profit retention','calculus deceleration') for x in trades)
+            result={'start_utc':datetime.fromtimestamp(l,timezone.utc).isoformat(),'end_utc':datetime.fromtimestamp(h,timezone.utc).isoformat(),**metrics}
+            report['models'][model][name]=result
+            if model=='A':report['segments'][name]=result
+            with (out/(model+'_'+name+'_trades.csv')).open('w',newline='') as f:
+                w=csv.DictWriter(f,fieldnames=['entry_time','exit_time','side','entry','exit','pnl','fees','reason','mfe','mae','giveback','entry_diagnostics','exit_diagnostics']);w.writeheader();w.writerows(trades)
+    with (out/'comparison.csv').open('w',newline='') as f:
+        fields=['model','segment','trades','net_profit','profit_factor','win_rate','max_drawdown_usd','total_giveback','profitable_then_lost','protective_exits']
+        w=csv.DictWriter(f,fieldnames=fields,extrasaction='ignore');w.writeheader()
+        for model,segments in report['models'].items():
+            for name,result in segments.items():w.writerow(dict(model=model,segment=name,**result))
     (out/'report.json').write_text(json.dumps(report,indent=2,allow_nan=False))
     print(json.dumps(report,indent=2,allow_nan=False))
 if __name__=='__main__':main()
