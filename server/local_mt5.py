@@ -8,14 +8,14 @@ def snapshot():
  if not mt5.initialize(): raise RuntimeError(str(mt5.last_error()))
  try:
   if not mt5.symbol_select(SYMBOL,True): raise RuntimeError("Set MT5_SYMBOL to broker gold symbol")
-  frames={}
+  frames={}; history={}
   for key,tf in FRAMES.items():
-   rates=mt5.copy_rates_from_pos(SYMBOL,tf,1,5)
-   if rates is None or len(rates)!=5: raise RuntimeError("Waiting for "+key+" candle history")
-   rows=[{"time":int(r["time"]),"close":float(r["close"])} for r in rates]
+   rates=mt5.copy_rates_from_pos(SYMBOL,tf,1,300)
+   if rates is None or len(rates)<5: raise RuntimeError("Waiting for "+key+" candle history")
+   rows=[{"time":int(r["time"]),**{k:float(r[k]) for k in ("open","high","low","close")}} for r in rates]
    if any(not math.isfinite(r["close"]) or r["close"]<=0 for r in rows): raise RuntimeError("Invalid price")
-   frames[key]=rows
-  return {"received":int(time.time()),"symbol":SYMBOL,"frames":frames}
+   frames[key]=rows[-5:]; history[key]=rows
+  return {"received":int(time.time()),"symbol":SYMBOL,"frames":frames,"history":history}
  finally: mt5.shutdown()
 class Handler(BaseHTTPRequestHandler):
  def do_GET(self):
